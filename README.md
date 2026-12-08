@@ -1,263 +1,318 @@
-# imaginary [![Docker](https://img.shields.io/badge/docker-h2non/imaginary-blue.svg)](https://hub.docker.com/r/h2non/imaginary/) [![Docker Registry](https://img.shields.io/docker/pulls/h2non/imaginary.svg)](https://hub.docker.com/r/h2non/imaginary/) [![Fly.io](https://img.shields.io/badge/deploy-fly.io-blue.svg)](https://fly.io/launch/github/h2non/imaginary)
+# imaginary — 高性能 HTTP 图片处理微服务
 
-**[Fast](#benchmarks) HTTP [microservice](http://microservices.io/patterns/microservices.html)** written in Go **for high-level image processing** backed by [bimg](https://github.com/h2non/bimg) and [libvips](https://github.com/jcupitt/libvips). `imaginary` can be used as private or public HTTP service for massive image processing with first-class support for [Docker](#docker) & [Fly.io](#flyio).
-It's almost dependency-free and only uses [`net/http`](http://golang.org/pkg/net/http/) native package without additional abstractions for better [performance](#performance).
+**[高性能](#性能与基准)**、用 Go 编写的 **HTTP 图片处理 [微服务](http://microservices.io/patterns/microservices.html)**，底层依赖 [bimg](https://github.com/h2non/bimg) 和 [libvips](https://github.com/libvips/libvips)。
 
-Supports multiple [image operations](#supported-image-operations) exposed as a simple [HTTP API](#http-api),
-with additional optional features such as **API token authorization**, **URL signature protection**, **HTTP traffic throttle** strategy and **CORS support** for web clients.
+`imaginary` 可作为私有或公共 HTTP 服务，用于大规模图片处理，原生支持 **Docker** 部署。
+它几乎零依赖，仅使用 Go 标准库 [`net/http`](https://pkg.go.dev/net/http)，不引入额外抽象，以获得更好的[性能](#性能与基准)。
 
-`imaginary` **can read** images **from HTTP POST payloads**, **server local path** or **remote HTTP servers**, supporting **JPEG**, **PNG**, **WEBP**, **HEIF**, and optionally **TIFF**, **PDF**, **GIF** and **SVG** formats if `libvips@8.3+` is compiled with proper library bindings.
+通过简单的 [HTTP API](#http-api) 暴露多种[图片操作](#支持的图片操作)，并可选支持 **API Token 鉴权**、**URL 签名保护**、**HTTP 并发限流** 以及面向 Web 客户端的 **CORS**。
 
-`imaginary` is able to output images as JPEG, PNG and WEBP formats, including transparent conversion across them.
+`imaginary` **可从 HTTP POST 请求体**、**服务器本地路径** 或 **远程 HTTP 服务器** 读取图片，支持 **JPEG**、**PNG**、**WEBP**、**HEIF**，在 `libvips` 编译了对应绑定的情况下还支持 **TIFF**、**PDF**、**GIF**、**SVG**。
+输出格式支持 JPEG、PNG、WEBP，并可在它们之间透明转换。
 
-`imaginary` optionally **supports image placeholder fallback mechanism** in case of image processing error or server error of any nature, hence an image will be always returned by imaginary even in case of error, trying to match the requested image size and format type transparently. The error details will be provided in the response HTTP header `Error` field serialized as JSON.
+此外还支持**占位图兜底**：即使发生处理错误或服务端异常，也能返回一张与请求尺寸/格式匹配的占位图，错误详情会以 JSON 形式写入响应头 `Error`。
 
-`imaginary` uses internally `libvips`, a powerful and efficient library written in C for fast image processing
-which requires a [low memory footprint](https://github.com/libvips/libvips/wiki/Benchmarks)
-and it's typically 4x faster than using the quickest ImageMagick and GraphicsMagick
-settings or Go native `image` package, and in some cases it's even 8x faster processing JPEG images.
+> 本仓库为 **imaginary 的定制分叉版本**（fork），出于**信息安全管理（IS）** 的要求，基础镜像、依赖版本与构建流程均已固定，**请使用本 README 中的打包流程构建**，不要直接使用上游 `h2non/imaginary` 镜像。
 
-To get started, take a look the [installation](#installation) steps, [usage](#command-line-usage) cases and [API](#http-api) docs.
+## 目录
 
-## Contents
-
-- [Supported image operations](#supported-image-operations)
-- [Prerequisites](#prerequisites)
-- [Installation](#installation)
-  - [Docker](#docker)
-  - [Fly.io](#flyio)
-  - [Cloud Foundry](#cloudfoundry)
-  - [Google Cloud Run](#google-cloud-run)
-- [Recommended resources](#recommended-resources)
-- [Production notes](#production-notes)
-- [Scalability](#scalability)
-- [Clients](#clients)
-- [Performance](#performance)
-- [Benchmark](#benchmark)
-- [Command-line usage](#command-line-usage)
+- [本仓库使用的组件与版本](#本仓库使用的组件与版本)
+- [支持的图片操作](#支持的图片操作)
+- [环境要求](#环境要求)
+- [快速开始](#快速开始)
+- [打包与发布流程](#打包与发布流程)
+  - [方式一：Docker 镜像（推荐，生产使用）](#方式一docker-镜像推荐生产使用)
+  - [方式二：本地编译二进制](#方式二本地编译二进制)
+  - [方式三：Makefile 快捷命令](#方式三makefile-快捷命令)
+  - [方式四：VS Code Dev Container / docker-compose](#方式四vs-code-dev-container--docker-compose)
+  - [构建产物校验](#构建产物校验)
+- [运行与部署](#运行与部署)
+- [推荐资源配置](#推荐资源配置)
+- [生产注意事项](#生产注意事项)
+- [水平扩展](#水平扩展)
+- [命令行参数](#命令行参数)
 - [HTTP API](#http-api)
-  - [Authorization](#authorization)
-  - [URL signature](#url-signature)
-  - [Errors](#errors)
-  - [Form data](#form-data)
-  - [Params](#params)
-  - [Endpoints](#get-)
-- [Logging](#logging)
-  - [Fluentd log ingestion](#fluentd-log-ingestion)
-- [Authors](#authors)
-- [License](#license)
+- [日志](#日志)
+- [许可证](#许可证)
 
-## Supported image operations
+## 本仓库使用的组件与版本
 
-- Resize
-- Enlarge
-- Crop
-- SmartCrop (based on [libvips built-in algorithm](https://github.com/jcupitt/libvips/blob/master/libvips/conversion/smartcrop.c))
-- Rotate (with auto-rotate based on EXIF orientation)
-- AutoRotate with further image transformations (based on EXIF metadata orientation)
-- Flip (with auto-flip based on EXIF metadata)
-- Flop
-- Zoom
-- Thumbnail
-- Fit
-- [Pipeline](#get--post-pipeline) of multiple independent image transformations in a single HTTP request.
-- Configurable image area extraction
-- Embed/Extend image, supporting multiple modes (white, black, mirror, copy or custom background color)
-- Watermark (customizable by text)
-- Watermark image
-- Custom output color space (RGB, black/white...)
-- Format conversion (with additional quality/compression settings)
-- Info (image size, format, orientation, alpha...)
-- Reply with default or custom placeholder image in case of error.
-- Blur
+以下版本由本仓库的 [`Dockerfile`](./Dockerfile)、[`go.mod`](./go.mod) 和 [`.devcontainer/Dockerfile`](./.devcontainer/Dockerfile) 锁定。**这些版本是 IS 审核通过并使用的版本，升级需经过 IS 重新评估。**
 
-## Prerequisites
+### 运行时与基础环境
 
-- [libvips](https://github.com/jcupitt/libvips) 8.8+ (8.9+ recommended)
-- C compatible compiler such as gcc 4.6+ or clang 3.0+
-- Go 1.12+
+| 组件 | 版本 | 说明 |
+| --- | --- | --- |
+| 构建镜像 | `golang:1.17-bullseye` | Dockerfile 第一节 `FROM` |
+| 运行镜像 | `debian:bullseye-slim` | 只包含运行期依赖 |
+| 目标架构 | `linux/amd64`（按构建机 `uname -m` 运行时加载 jemalloc） | 多架构构建需另行评估 |
+| libvips | **8.12.2** | 从源码编译，`ARG LIBVIPS_VERSION=8.12.2` |
+| golangci-lint | 1.29.0 | 预装在构建阶段，用于质量检查 |
+| jemalloc | `libjemalloc2`（通过 `LD_PRELOAD` 加载） | 缓解内存碎片，降低常驻内存 |
 
-## Installation
+### Go 依赖（go.mod）
+
+| 模块 | 版本 | 用途 |
+| --- | --- | --- |
+| `github.com/h2non/bimg` | **v1.1.7** | libvips 的 Go 绑定，核心图片处理 |
+| `github.com/h2non/filetype` | v1.1.0 | 根据文件头魔数识别图片类型 |
+| `github.com/rs/cors` | v0.0.0-20170727213201-7af7a1e09ba3 | CORS 中间件 |
+| `github.com/throttled/throttled/v2` | v2.15.0 | HTTP 并发限流 |
+
+Go 模块版本：`go 1.12`（go.mod 声明），实际构建使用 Go 1.17。
+
+### libvips 支持的图片格式（由 Dockerfile 安装的库决定）
+
+JPEG（`libjpeg62-turbo`）、PNG（`libpng`）、WebP（`libwebp`）、TIFF（`libtiff5`）、GIF（`libgif`）、HEIF（`libheif`）、EXIF（`libexif`）、SVG（`librsvg2`）、PDF（`libpoppler-glib8`）、ImageMagick（`libmagickwand`）、文本水印（`libpango`）、ImageQuant 量化（`libimagequant`）等。
+
+### 本分叉相对上游的改动
+
+- **基础镜像源固定到 Debian 归档源**：`bullseye` 已迁移到 `archive.debian.org`，Dockerfile 中将 apt 源改写为归档地址并关闭 Release 有效期检查，避免安装时出现 404。
+- **Go 模块代理设置为国内镜像**：构建阶段使用 `GOPROXY=https://goproxy.cn,direct` 加速依赖下载（如在外网环境可改为 `https://proxy.golang.org,direct`）。
+- **构建时运行测试**：`go test ./... -test.v -race` 作为构建环节的一部分，测试不通过则镜像构建失败。
+- **以非 root 用户运行**：运行阶段使用 `USER nobody`。
+- **内存分配器**：运行阶段设置 `LD_PRELOAD=/usr/local/lib/libjemalloc.so`。
+
+## 支持的图片操作
+
+- 缩放（Resize）
+- 放大（Enlarge）
+- 裁剪（Crop）
+- 智能裁剪（SmartCrop，基于 [libvips 内置算法](https://github.com/libvips/libvips/blob/master/libvips/conversion/smartcrop.c)）
+- 旋转（Rotate，支持基于 EXIF 方向的自动旋转）
+- 自动旋转（AutoRotate）
+- 垂直翻转（Flip）／水平翻转（Flop）
+- 缩放因子（Zoom）
+- 缩略图（Thumbnail）
+- 适应尺寸（Fit）
+- 单次请求内执行多个操作的[流水线（Pipeline）](#get--post-pipeline)
+- 区域截取（Extract）
+- 图片外扩/补边（Embed/Extend，支持白、黑、镜像、复制或自定义背景色）
+- 文本水印（Watermark）
+- 图片水印（WatermarkImage）
+- 自定义输出色彩空间
+- 格式转换（可设置质量/压缩级别）
+- 图片信息（尺寸、格式、方向、透明通道等）
+- 出错时返回默认或自定义占位图
+- 高斯模糊（Blur）
+
+## 环境要求
+
+### 仅运行 Docker 镜像
+
+- Docker 20.10+（支持 `build-arg` 与多阶段构建）
+
+### 本地编译二进制
+
+- [libvips](https://github.com/libvips/libvips) **8.12.2**（建议与镜像保持完全一致，避免行为差异）
+- 兼容 C 的编译器，如 gcc 4.6+ 或 clang 3.0+
+- Go **1.17**
+- `pkg-config`（编译 `bimg` 时需要）
+
+安装 libvips（Debian/Ubuntu 等）：
 
 ```bash
-go get -u github.com/h2non/imaginary
+# 与 Dockerfile 一致地从源码编译，确保版本为 8.12.2
+sudo apt-get update
+sudo apt-get install --no-install-recommends -y \
+  ca-certificates automake build-essential curl pkg-config \
+  libglib2.0-dev libjpeg62-turbo-dev libpng-dev libwebp-dev libtiff5-dev \
+  libgif-dev libexif-dev libxml2-dev libpoppler-glib-dev swig \
+  libmagickwand-dev libpango1.0-dev libmatio-dev libopenslide-dev \
+  libcfitsio-dev libgsf-1-dev fftw3-dev liborc-0.4-dev librsvg2-dev \
+  libimagequant-dev libheif-dev
+
+curl -fsSLO https://github.com/libvips/libvips/releases/download/v8.12.2/vips-8.12.2.tar.gz
+tar zvxf vips-8.12.2.tar.gz && cd vips-8.12.2
+CFLAGS="-g -O3" CXXFLAGS="-D_GLIBCXX_USE_CXX11_ABI=0 -g -O3" \
+  ./configure --disable-debug --disable-dependency-tracking \
+  --disable-introspection --disable-static \
+  --enable-gtk-doc-html=no --enable-gtk-doc=no --enable-pyvips8=no
+make && sudo make install && sudo ldconfig
 ```
 
-Also, be sure you have the latest version of `bimg`:
+## 快速开始
+
+拉取镜像（本仓库建议自行构建后推送到内部镜像仓库，见下文）：
+
 ```bash
-go get -u github.com/h2non/bimg
-```
-
-### libvips
-
-Run the following script as `sudo` (supports OSX, Debian/Ubuntu, Redhat, Fedora, Amazon Linux):
-```bash
-curl -s https://raw.githubusercontent.com/h2non/bimg/master/preinstall.sh | sudo bash -
-```
-
-The [install script](https://github.com/h2non/bimg/blob/master/preinstall.sh) requires `curl` and `pkg-config`
-
-### Docker
-
-See [Dockerfile](https://github.com/h2non/imaginary/blob/master/Dockerfile) for image details.
-
-Fetch the image (comes with latest stable Go and `libvips` versions)
-```
-docker pull h2non/imaginary
-```
-
-Start the container with optional flags (default listening on port 9000)
-```
 docker run -p 9000:9000 h2non/imaginary -cors
 ```
 
-Start the container enabling remote URL source image processing via GET requests and `url` query param.
-```
+- 容器默认监听 `9000` 端口（由 `ENV PORT=9000` 决定）。
+- 开启远程 URL 取图（允许 `url=http://...` 参数）：
+
+```bash
 docker run -p 9000:9000 h2non/imaginary -p 9000 -enable-url-source
 ```
 
-Start the container enabling local directory image process via GET requests and `file` query param.
-```
-docker run -p 9000:9000 h2non/imaginary -p 900 -mount /volume/images
+- 挂载本地目录作为图片来源（允许 `file=...` 参数）：
+
+```bash
+docker run -p 9000:9000 -v /宿主机/图片目录:/mnt/data \
+  h2non/imaginary -p 9000 -mount /mnt/data
 ```
 
-Start the container in debug mode:
-```
+- 开启调试日志：
+
+```bash
 docker run -p 9000:9000 -e "DEBUG=*" h2non/imaginary
 ```
 
-Enter to the interactive shell in a running container
-```
-sudo docker exec -it <containerIdOrName> bash
-```
+- 进入运行中的容器：
 
-Stop the container
-```
-docker stop h2non/imaginary
+```bash
+docker exec -it <容器ID或名称> bash
 ```
 
-For more usage examples, see the [command line usage](#command-line-usage).
+> 注意：运行阶段使用 `USER nobody`，挂载目录需保证 `nobody` 用户有读取权限。
 
-All Docker images tags are available [here](https://hub.docker.com/r/h2non/imaginary/tags/).
+## 打包与发布流程
 
-#### Docker Compose
+### 方式一：Docker 镜像（推荐，生产使用）
 
-You can add `imaginary` to your `docker-compose.yml` file:
+本仓库的 [`Dockerfile`](./Dockerfile) 为**多阶段构建**：
 
-```yaml
+1. **构建阶段**（`golang:1.17-bullseye`）
+   - 切换 apt 源到 `archive.debian.org`；
+   - 从源码编译并安装 **libvips 8.12.2**；
+   - 安装 golangci-lint 1.29.0；
+   - `go mod download`（使用 `GOPROXY=https://goproxy.cn,direct`）；
+   - 复制源码，运行 `go test ./... -test.v -race`（**测试失败即终止构建**）；
+   - `go build -ldflags="-s -w -h -X main.Version=<版本>"` 编译出 `imaginary` 二进制。
+2. **运行阶段**（`debian:bullseye-slim`）
+   - 仅复制 libvips 库文件、SSL 证书与 `imaginary` 二进制；
+   - 安装最小运行期依赖并配置 jemalloc；
+   - 以 `nobody` 用户运行，暴露 `9000` 端口。
+
+#### 1. 确定版本号与镜像名
+
+```bash
+export IMAGINARY_VERSION=1.0.0                 # 建议与内部发布版本一致
+export IMAGE_NAME=registry.internal/imaginary  # 内部镜像仓库地址
+```
+
+#### 2. 构建镜像
+
+在仓库根目录执行：
+
+```bash
+docker buildx build -f Dockerfile --platform linux/amd64  -t hkccr.ccs.tencentyun.com/loklik-base/imaginary:latest .
+```
+
+#### 3. 验证镜像
+
+```bash
+# 启动
+docker run -d --name imaginary-test -p 9000:9000 "${IMAGE_NAME}:${IMAGINARY_VERSION}"
+
+# 健康检查与版本信息
+curl -s http://localhost:9000/            # 返回 imaginary / bimg / libvips 版本 JSON
+curl -s http://localhost:9000/health      # 返回 uptime、内存、goroutine、CPU 等
+curl -s -o out.jpg "http://localhost:9000/resize?width=300&url=https://.../test.jpg"
+
+# 清理
+docker stop imaginary-test && docker rm imaginary-test
+```
+
+其中 `/` 返回的 `libvips` 应为 `8.12.2`、`bimg` 应为 `v1.1.7`，**若不一致说明构建产物不符合 IS 使用的版本，请勿发布**。
+
+#### 4. Docker compose
+
+```bash
 version: "3"
+
 services:
   imaginary:
-    image: h2non/imaginary:latest
-    # optionally mount a volume as local image source
-    volumes:
-      - images:/mnt/data
-    environment:
-       PORT: 9000
-    command: -enable-url-source -mount /mnt/data
+    container_name: image
+    image: hkccr.ccs.tencentyun.com/loklik-base/imaginary:latest
+    restart: unless-stopped
     ports:
-      - "9000:9000"
+      - "9033:8088"
+    environment:
+      - PORT=8088
+    command: -concurrency 50 -enable-url-source
+    cpus: '2.0'           # 限制 CPU 使用上限（单位：核心数）
+    mem_limit: 3G         # 限制内存使用上限（单位：B/KB/MB/GB）
 ```
 
-### Fly.io
+#### 5. 归档与记录（IS 要求）
 
-Deploy imaginary in seconds close to your users in [Fly.io](https://fly.io) cloud by clicking on the button below:
+- 记录 `git commit`、`IMAGINARY_VERSION`、构建命令与构建时间；
+- 保存镜像扫描结果（如 `trivy image "${IMAGE_NAME}:${IMAGINARY_VERSION}"`），高风险漏洞需评估后再发布；
+- 使用**不可变标签**（如 `1.0.0`、`1.0.0-<commit>`）部署，避免使用漂移的 `latest`。
 
-<a href="https://fly.io/docs/app-guides/run-a-global-image-service/">
-  <img src="testdata/flyio-button.svg?raw=true" width="200">
-</a>
+### 使用示例
 
-#### About Fly.io
+- 读取本地图片（需启动时传入 `-mount=<目录>`）：
 
-Fly is a platform for applications that need to run globally. It runs your code close to users and scales compute in cities where your app is busiest. Write your code, package it into a Docker image, deploy it to Fly's platform and let that do all the work to keep your app snappy.
-
-You can [learn more](https://fly.io/docs/) about how Fly.io can reduce latency and provide a better experience by serving traffic close to your users location.
-
-#### Global image service tutorial
-
-[Learn more](https://fly.io/docs/app-guides/run-a-global-image-service/) about how to run a custom deployment of imaginary on the Fly.io cloud.
-
-### CloudFoundry
-
-Assuming you have cloudfoundry account, [bluemix](https://console.ng.bluemix.net/) or [pivotal](https://console.run.pivotal.io/) and [command line utility installed](https://github.com/cloudfoundry/cli).
-
-Clone this repository:
-```
-git clone https://github.com/h2non/imaginary.git
+```bash
+curl -O "http://localhost:8088/crop?width=500&height=400&file=foo/bar/image.jpg"
 ```
 
-Push the application
-```
-cf push -b https://github.com/yacloud-io/go-buildpack-imaginary.git imaginary-inst01 --no-start
-```
+- 读取远程图片（需启动时传入 `-enable-url-source`）：
 
-Define the library path
-```
-cf set-env imaginary-inst01 LD_LIBRARY_PATH /home/vcap/app/vendor/vips/lib
+```bash
+curl -O "http://localhost:8088/crop?width=500&height=400&url=https://raw.githubusercontent.com/h2non/imaginary/master/testdata/large.jpg"
 ```
 
-Start the application
-```
-cf start imaginary-inst01
-```
+- 通过 `gravity` 控制裁剪位置，`gravity=smart` 自动选择主体区域：
 
-### Google Cloud Run
-
-Click to deploy on Google Cloud Run:
-
-[![Run on Google Cloud](https://deploy.cloud.run/button.svg)](https://deploy.cloud.run)
-
-### Recommended resources
-
-Given the multithreaded native nature of Go, in terms of CPUs, most cores means more concurrency and therefore, a better performance can be achieved.
-From the other hand, in terms of memory, 512MB of RAM is usually enough for small services with low concurrency (<5 requests/second).
-Up to 2GB for high-load HTTP service processing potentially large images or exposed to an eventual high concurrency.
-
-If you need to expose `imaginary` as public HTTP server, it's highly recommended to protect the service against DDoS-like attacks.
-`imaginary` has built-in support for HTTP concurrency throttle strategy to deal with this in a more convenient way and mitigate possible issues limiting the number of concurrent requests per second and caching the awaiting requests, if necessary.
-
-### Production notes
-
-In production focused environments it's highly recommended to enable the HTTP concurrency throttle strategy in your `imaginary` servers.
-
-The recommended concurrency limit per server to guarantee a good performance is up to `20` requests per second.
-
-You can enable it simply passing a flag to the binary:
-```
-$ imaginary -concurrency 20
+```bash
+curl -O "http://localhost:8088/crop?width=500&height=200&gravity=smart&url=https://raw.githubusercontent.com/h2non/imaginary/master/testdata/smart-crop.jpg"
 ```
 
-### Memory issues
+### 在线调试页面
 
-In case you are experiencing any persistent unreleased memory issues in your deployment, you can try passing this environment variables to `imaginary`:
+启动后可访问 [`http://localhost:8088/form`](http://localhost:8088/form) 的 HTML 表单页面进行调试（仅用于测试）。
 
+### 优雅关闭
+
+集群环境下建议以可控方式结束容器进程：
+
+```bash
+ps auxw | grep 'bin/imaginary' | awk 'NR>1{print buf}{buf = $2}' | xargs kill -TERM > /dev/null 2>&1
 ```
+
+## 推荐资源配置
+
+Go 为多线程原生程序，CPU 核数越多可并发处理能力越强、性能越好。
+在内存方面，低并发（<5 req/s）的小型服务 512MB 通常足够；处理大图或面临高并发时建议最高 2GB。
+
+若需要将 `imaginary` 暴露为公网 HTTP 服务，强烈建议防护类似 DDoS 的攻击。`imaginary` 内置 HTTP 并发限流策略，可在必要时限制每秒并发请求数并缓存等待中的请求。
+
+## 生产注意事项
+
+生产环境强烈建议开启 HTTP 并发限流策略。
+
+为保证性能，单服务推荐并发上限约为 **每秒 20 个请求**，可通过参数开启：
+
+```bash
+imaginary -concurrency 20
+```
+
+### 内存问题排查
+
+如部署中出现持续未释放的内存问题，可尝试传入：
+
+```bash
 MALLOC_ARENA_MAX=2 imaginary -p 9000 -enable-url-source
 ```
 
-### Graceful shutdown
+本仓库镜像已通过 `LD_PRELOAD` 加载 jemalloc，可进一步缓解内存碎片。
 
-When you use a cluster, it is necessary to control how the deployment is executed, and it is very useful to finish the containers in a controlled manner.
+### 水平扩展
 
-You can use the next command:
-
-```
-$ ps auxw | grep 'bin/imaginary' | awk 'NR>1{print buf}{buf = $2}' | xargs kill -TERM > /dev/null 2>&1
-```
-
-### Scalability
-
-If you're looking for a large scale solution for massive image processing, you should scale `imaginary` horizontally, distributing the HTTP load across a pool of imaginary servers.
-
-Assuming that you want to provide a high availability to deal efficiently with, let's say, 100 concurrent req/sec, a good approach would be using a front end balancer (e.g: HAProxy) to delegate the traffic control flow, ensure the quality of service and distribution the HTTP across a pool of servers:
+大规模图片处理时，应将 `imaginary` 水平扩展，把 HTTP 负载分发到多台服务器。
+例如需要稳定承载 100 req/s，较佳方案是使用前置负载均衡器（如 HAProxy）做流量控制与分发：
 
 ```
         |==============|
-        |  Dark World  |
+        |  前端流量    |
         |==============|
               ||||
         |==============|
-        |   Balancer   |
+        |   负载均衡   |
         |==============|
            |       |
           /         \
@@ -268,44 +323,9 @@ Assuming that you want to provide a high availability to deal efficiently with, 
  \-----------/   \-----------/
 ```
 
-## Clients
+## 命令行参数
 
-- [node.js](https://github.com/h2non/node-imaginary)
-
-Feel free to send a PR if you created a client for other language.
-
-## Performance
-
-libvips is probably the faster open source solution for image processing.
-Here you can see some performance test comparisons for multiple scenarios:
-
-- [libvips speed and memory usage](https://github.com/libvips/libvips/wiki/Benchmarks)
-- [bimg](https://github.com/h2non/bimg#Performance) (Go library with C bindings to libvips)
-
-## Benchmark
-
-See [benchmark.sh](https://github.com/h2non/imaginary/blob/master/benchmark.sh) for more details
-
-Environment: Go 1.4.2. libvips-7.42.3. OSX i7 2.7Ghz
-
-```
-Requests  [total]       200
-Duration  [total, attack, wait]   10.030639787s, 9.949499515s, 81.140272ms
-Latencies [mean, 50, 95, 99, max]   83.124471ms, 82.899435ms, 88.948008ms, 95.547765ms, 104.384977ms
-Bytes In  [total, mean]     23443800, 117219.00
-Bytes Out [total, mean]     175517000, 877585.00
-Success   [ratio]       100.00%
-Status Codes  [code:count]      200:200
-```
-
-### Conclusions
-
-`imaginary` can deal efficiently with up to 20 request per second running in a multicore machine,
-where it crops a JPEG image of 5MB and spending per each request less than 100 ms
-
-The most expensive image operation under high concurrency scenarios (> 20 req/sec) is the image enlargement, which requires a considerable amount of math operations to scale the original image. In this kind of operation the required processing time usually grows over the time if you're stressing the server continuously. The advice here is as simple as taking care about the number of concurrent enlarge operations to avoid server performance bottlenecks.
-
-## Command-line usage
+完整帮助可通过 `imaginary -h` 查看。主要参数如下：
 
 ```
 Usage:
@@ -352,6 +372,7 @@ Options:
   -keyfile <path>           TLS private key file path
   -authorization <value>    Defines a constant Authorization header value passed to all the image source servers. -enable-url-source flag must be defined. This overwrites authorization headers forwarding behavior via X-Forward-Authorization
   -placeholder <path>       Image path to image custom placeholder to be used in case of error. Recommended minimum image size is: 1200x1200
+  -placeholder-status <num> HTTP status returned when use -placeholder flag
   -concurrency <num>        Throttle concurrency limit per second [default: disabled]
   -burst <num>              Throttle burst max cache size [default: 100]
   -mrelease <num>           OS memory release interval in seconds [default: 30]
@@ -359,159 +380,42 @@ Options:
                             (default for current machine is 8 cores)
   -log-level                Set log level for http-server. E.g: info,warning,error [default: info].
                             Or can use the environment variable GOLANG_LOG=info.
+  -return-size              Return the image size in the `imaginary-filesize` response header
 ```
-
-Start the server in a custom port:
-```bash
-imaginary -p 8080
-```
-
-Also, you can pass the port as environment variable:
-```bash
-PORT=8080 imaginary
-```
-
-Enable HTTP server throttle strategy (max 10 requests/second):
-```
-imaginary -p 8080 -concurrency 10
-```
-
-Enable remote URL image fetching (then you can do GET request passing the `url=http://server.com/image.jpg` query param):
-```
-imaginary -p 8080 -enable-url-source
-```
-
-Mount local directory (then you can do GET request passing the `file=image.jpg` query param):
-```
-imaginary -p 8080 -mount ~/images
-```
-
-Enable authorization header forwarding to image origin server. `X-Forward-Authorization` or `Authorization` (by priority) header value will be forwarded as `Authorization` header to the target origin server, if one of those headers are present in the incoming HTTP request.
-Security tip: secure your server from public access to prevent attack vectors when enabling this option:
-```
-imaginary -p 8080 -enable-url-source -enable-auth-forwarding
-```
-
-Or alternatively you can manually define an constant Authorization header value that will be always sent when fetching images from remote image origins. If defined, `X-Forward-Authorization` or `Authorization` headers won't be forwarded, and therefore ignored, if present.
-**Note**:
-```
-imaginary -p 8080 -enable-url-source -authorization "Bearer s3cr3t"
-```
-
-Send fixed caching headers in the response. The headers can be set in either "cache nothing" or "cache for N seconds". By specifying `0` imaginary will send the "don't cache" headers, otherwise it sends headers with a TTL. The following example informs the client to cache the result for 1 year:
-```
-imaginary -p 8080 -enable-url-source -http-cache-ttl 31556926
-```
-
-Enable placeholder image HTTP responses in case of server error/bad request.
-The placeholder image will be dynamically and transparently resized matching the expected image `width`x`height` define in the HTTP request params.
-Also, the placeholder image will be also transparently converted to the desired image type defined in the HTTP request params, so the API contract should be maintained as much better as possible.
-
-This feature is particularly useful when using `imaginary` as public HTTP service consumed by Web clients.
-In case of error, the appropriate HTTP status code will be used to reflect the error, and the error details will be exposed serialized as JSON in the `Error` response HTTP header, for further inspection and convenience for API clients.
-```
-imaginary -p 8080 -enable-placeholder -enable-url-source
-```
-
-You can optionally use a custom placeholder image.
-Since the placeholder image should fit a variety of different sizes, it's recommended to use a large image, such as `1200`x`1200`.
-Supported custom placeholder image types are: `JPEG`, `PNG` and `WEBP`.
-```
-imaginary -p 8080 -placeholder=placeholder.jpg -enable-url-source
-```
-
-Enable URL signature (URL-safe Base64-encoded HMAC digest).
-
-This feature is particularly useful to protect against multiple image operations attacks and to verify the requester identity.
-```
-imaginary -p 8080 -enable-url-signature -url-signature-key 4f46feebafc4b5e988f131c4ff8b5997
-```
-
-It is recommended to pass key as environment variables:
-```
-URL_SIGNATURE_KEY=4f46feebafc4b5e988f131c4ff8b5997 imaginary -p 8080 -enable-url-signature
-```
-
-Increase libvips threads concurrency (experimental):
-```
-VIPS_CONCURRENCY=10 imaginary -p 8080 -concurrency 10
-```
-
-Enable debug mode:
-```
-DEBUG=* imaginary -p 8080
-```
-
-Or filter debug output by package:
-```
-DEBUG=imaginary imaginary -p 8080
-```
-
-Disable info logs:
-```
-GOLANG_LOG=error imaginary -p 8080
-```
-
-#### Examples
-
-Reading a local image (you must pass the `-mount=<directory>` flag):
-```
-curl -O "http://localhost:8088/crop?width=500&height=400&file=foo/bar/image.jpg"
-```
-
-Fetching the image from a remote server (you must pass the `-enable-url-source` flag):
-```
-curl -O "http://localhost:8088/crop?width=500&height=400&url=https://raw.githubusercontent.com/h2non/imaginary/master/testdata/large.jpg"
-```
-
-Crop behaviour can be influenced with the `gravity` parameter. You can specify a preference for a certain region (north, south, etc.). To enable Smart Crop you can specify the value "smart" to autodetect the most interesting section to consider as center point for the crop operation:
-```
-curl -O "http://localhost:8088/crop?width=500&height=200&gravity=smart&url=https://raw.githubusercontent.com/h2non/imaginary/master/testdata/smart-crop.jpg"
-```
-
-
-#### Playground
-
-`imaginary` exposes an ugly HTML form for playground purposes in: [`http://localhost:8088/form`](http://localhost:8088/form)
 
 ## HTTP API
 
-### Allowed Origins
+### 允许的来源（Allowed Origins）
 
-imaginary can be configured to block all requests for images with a src URL this is not specified in the `allowed-origins` list. Imaginary will validate that the remote url matches the hostname and path of at least one origin in allowed list. Perhaps the easiest way to show how this works is to show some examples.
+通过 `-allowed-origins` 可限制哪些来源 URL 的图片允许被处理（会同时校验 host 与 path）：
 
-| `allowed-origins` setting | image url | is valid |
+| `allowed-origins` 配置 | 图片 URL | 是否有效 |
 | ------------------------- | --------- | -------- |
-| `-allowed-origins https://s3.amazonaws.com/some-bucket/` | `s3.amazonaws.com/some-bucket/images/image.png` | VALID |
-| `-allowed-origins https://s3.amazonaws.com/some-bucket/` | `s3.amazonaws.com/images/image.png` | NOT VALID (no matching basepath) |
-| `-allowed-origins https://s3.amazonaws.com/some-*` | `s3.amazonaws.com/some-bucket/images/image.png` | VALID |
-| `-allowed-origins https://*.amazonaws.com/some-bucket/` | `anysubdomain.amazonaws.com/some-bucket/images/image.png` | VALID |
-| `-allowed-origins https://*.amazonaws.com` | `anysubdomain.amazonaws.comimages/image.png` | VALID |
-| `-allowed-origins https://*.amazonaws.com` | `www.notaws.comimages/image.png` | NOT VALID (no matching host) |
-| `-allowed-origins https://*.amazonaws.com, foo.amazonaws.com/some-bucket/` | `bar.amazonaws.com/some-other-bucket/image.png` | VALID (matches first condition but not second) |
+| `-allowed-origins https://s3.amazonaws.com/some-bucket/` | `s3.amazonaws.com/some-bucket/images/image.png` | 有效 |
+| `-allowed-origins https://s3.amazonaws.com/some-bucket/` | `s3.amazonaws.com/images/image.png` | 无效（path 不匹配） |
+| `-allowed-origins https://s3.amazonaws.com/some-*` | `s3.amazonaws.com/some-bucket/images/image.png` | 有效 |
+| `-allowed-origins https://*.amazonaws.com/some-bucket/` | `anysubdomain.amazonaws.com/some-bucket/images/image.png` | 有效 |
+| `-allowed-origins https://*.amazonaws.com` | `anysubdomain.amazonaws.comimages/image.png` | 有效 |
+| `-allowed-origins https://*.amazonaws.com` | `www.notaws.comimages/image.png` | 无效（host 不匹配） |
+| `-allowed-origins https://*.amazonaws.com, foo.amazonaws.com/some-bucket/` | `bar.amazonaws.com/some-other-bucket/image.png` | 有效（匹配第一个条件） |
 
-### Authorization
+### 鉴权（Authorization）
 
-imaginary supports a simple token-based API authorization.
-To enable it, you should pass the `-key` flag to the binary.
+支持简单的 Token 鉴权，启动时传入 `-key` 即启用。Token 可通过 HTTP 头 `API-Key` 或查询参数 `key` 传递。
 
-API token can be defined as HTTP header (`API-Key`) or query param (`key`).
-
-Example request with API key:
-```
+```http
 POST /crop HTTP/1.1
 Host: localhost:8088
 API-Key: secret
 ```
 
-### URL signature
+### URL 签名（URL signature）
 
-The URL signature is provided by the `sign` request parameter.
+通过请求参数 `sign` 提供签名。计算方式：对 URL path（含开头的 `/`）与按字母序排序并用 `&` 拼接后的查询参数做 HMAC-SHA256，再做 base64url 编码。
 
-The HMAC-SHA256 hash is created by taking the URL path (including the leading /), the request parameters (alphabetically-sorted and concatenated with & into a string). The hash is then base64url-encoded.
+Go 示例：
 
-Here an example in Go:
-```
+```go
 signKey  := "4f46feebafc4b5e988f131c4ff8b5997"
 urlPath  := "/resize"
 urlQuery := "file=image.jpg&height=200&type=jpeg&width=300"
@@ -524,11 +428,10 @@ buf := h.Sum(nil)
 fmt.Println("sign=" + base64.RawURLEncoding.EncodeToString(buf))
 ```
 
-### Errors
+### 错误响应（Errors）
 
-`imaginary` will always reply with the proper HTTP status code and JSON body with error details.
+`imaginary` 始终返回正确的 HTTP 状态码，并附带 JSON 错误详情：
 
-Here an example response error when the payload is empty:
 ```json
 {
   "message": "Cannot read payload: no such file",
@@ -536,80 +439,69 @@ Here an example response error when the payload is empty:
 }
 ```
 
-See all the predefined supported errors [here](https://github.com/h2non/imaginary/blob/master/error.go#L19-L28).
+预定义错误码见 [`error.go`](./error.go)。
 
-#### Placeholder
+#### 占位图（Placeholder）
 
-If `-enable-placeholder` or `-placeholder <image path>` flags are passed to `imaginary`, a placeholder image will be used in case of error or invalid request input.
+当启用 `-enable-placeholder` 或 `-placeholder <路径>` 时，出错或请求非法将返回占位图，并尽量按请求的宽高与格式转换。错误详情写入响应头 `Error`（JSON）。极少数情况下占位图缩放失败会返回 `400` 及 `application/json`。
 
-If `-enable-placeholder` is passed, the default `imaginary` placeholder image will be used, however you can customized it via `-placeholder` flag, loading a custom compatible image from the file system.
+### 表单数据（Form data）
 
-Since `imaginary` has been partially designed to be used as public HTTP service, including web pages, in certain scenarios the response MIME type must be respected,
-so the server will always reply with a placeholder image in case of error, such as image processing error, read error, payload error, request invalid request or any other.
+以 `multipart/form-data` 上传图片时（也可直接以 `image/*` 提交），至少需要一个名为 `file` 的字段承载原始图片数据（可通过 `field` 参数自定义字段名）。
 
-You can customize the placeholder image passing the `-placeholder <image path>` flag when starting `imaginary`.
+### 通用参数（Params）
 
-In this scenarios, the error message details will be exposed in the `Error` response header field as JSON for further inspection from API clients.
+除非特别说明，图片尺寸单位均为像素。
 
-In some edge cases the placeholder image resizing might fail, so a 400 Bad Request will be used as response status and the `Content-Type` will be `application/json` with the proper message info. Note that this scenario won't be common.
+- **width** `int` - 提取/缩放宽
+- **height** `int` - 提取/缩放高
+- **top** `int` - 裁剪区域上边缘，例：`100`
+- **left** `int` - 裁剪区域左边缘，例：`100`
+- **areawidth** `int` - 裁剪区域宽，例：`300`
+- **areaheight** `int` - 裁剪区域高，例：`300`
+- **quality** `int` - JPEG 质量 1-100，默认 `80`
+- **compression** `int` - PNG 压缩级别，默认 `6`
+- **palette** `bool` - 启用 8 位量化（仅 PNG），默认 `false`
+- **rotate** `int` - 旋转角度，须为 `90` 的倍数，例：`180`
+- **factor** `int` - 缩放倍数，例：`2`
+- **margin** `int` - 水印文本边距，例：`50`
+- **dpi** `int` - 水印 DPI，例：`150`
+- **textwidth** `int` - 水印文本区域宽度，例：`200`
+- **opacity** `float` - 水印不透明度，默认 `0.2`
+- **flip** `bool` - 垂直翻转，默认 `false`
+- **flop** `bool` - 水平翻转，默认 `false`
+- **force** `bool` - 强制按目标尺寸变换，默认 `false`
+- **nocrop** `bool` - 禁用裁剪，默认依操作而定
+- **noreplicate** `bool` - 禁止水印文本平铺，默认 `false`
+- **norotation** `bool` - 禁用基于 EXIF 方向的自动旋转，默认 `false`
+- **noprofile** `bool` - 不写入 ICC 配置文件，默认 `false`
+- **stripmeta** `bool` - 去除原始元数据（如 EXIF），默认 `false`
+- **text** `string` - 水印文本内容，例：`copyright (c) 2189`
+- **font** `string` - 字体类型与样式，例：`sans bold 12`
+- **color** `string` - RGB 十进制颜色，例：`255,200,150`
+- **image** `string` - 水印图片 URL
+- **type** `string` - 输出格式：`jpeg`、`png`、`webp`、`auto`（按客户端 `Accept` 头选择）
+- **gravity** `string` - 裁剪位置：`north`、`south`、`centre`、`west`、`east`、`smart`，默认 `centre`
+- **file** `string` - 服务器本地路径取图（需 `-mount=<dir>`）
+- **url** `string` - 远程 URL 取图（需 `-enable-url-source`）
+- **colorspace** `string` - 输出色彩空间：`srgb` 或 `bw`
+- **field** `string` - multipart 表单字段名，默认 `file`
+- **extend** `string` - 边缘扩展方式：`black`、`copy`、`mirror`、`white`、`lastpixel`、`background`，默认 `mirror`。当为 `background` 时可通过 `background` 指定颜色，例：`?extend=background&background=250,20,10`
+- **background** `string` - 透明 PNG 压平时的背景 RGB 颜色，例：`255,200,150`
+- **sigma** `float` - 高斯模糊掩膜大小，例：`15.0`
+- **minampl** `float` - 高斯滤波最小振幅，例：`0.5`
+- **operations** `json` - URL 安全编码的 JSON 操作数组，见 [pipeline](#get--post-pipeline)
+- **sign** `string` - URL 签名
+- **interlace** `bool` - 输出渐进式/隔行扫描格式，默认 `false`
+- **aspectratio** `string` - 按宽或高设置宽高比，例：`16:9`
 
-### Form data
-
-If you're pushing images to `imaginary` as `multipart/form-data` (you can do it as well as `image/*`), you must define at least one input field called `file` with the raw image data in order to be processed properly by imaginary.
-
-### Params
-
-Complete list of available params. Take a look to each specific endpoint to see which params are supported.
-Image measures are always in pixels, unless otherwise indicated.
-
-- **width**       `int`   - Width of image area to extract/resize
-- **height**      `int`   - Height of image area to extract/resize
-- **top**         `int`   - Top edge of area to extract. Example: `100`
-- **left**        `int`   - Left edge of area to extract. Example: `100`
-- **areawidth**   `int`   - Height area to extract. Example: `300`
-- **areaheight**  `int`   - Width area to extract. Example: `300`
-- **quality**     `int`   - JPEG image quality between 1-100. Defaults to `80`
-- **compression** `int`   - PNG compression level. Default: `6`
-- **palette**     `bool`  - Enable 8-bit quantisation. Works with only PNG images. Default: `false`
-- **rotate**      `int`   - Image rotation angle. Must be multiple of `90`. Example: `180`
-- **factor**      `int`   - Zoom factor level. Example: `2`
-- **margin**      `int`   - Text area margin for watermark. Example: `50`
-- **dpi**         `int`   - DPI value for watermark. Example: `150`
-- **textwidth**   `int`   - Text area width for watermark. Example: `200`
-- **opacity**     `float` - Opacity level for watermark text or watermark image. Default: `0.2`
-- **flip**        `bool`  - Transform the resultant image with flip operation. Default: `false`
-- **flop**        `bool`  - Transform the resultant image with flop operation. Default: `false`
-- **force**       `bool`  - Force image transformation size. Default: `false`
-- **nocrop**      `bool`  - Disable crop transformation. Defaults depend on the operation
-- **noreplicate** `bool`  - Disable text replication in watermark. Defaults to `false`
-- **norotation**  `bool`  - Disable auto rotation based on EXIF orientation. Defaults to `false`
-- **noprofile**   `bool`  - Disable adding ICC profile metadata. Defaults to `false`
-- **stripmeta**   `bool`  - Remove original image metadata, such as EXIF metadata. Defaults to `false`
-- **text**        `string` - Watermark text content. Example: `copyright (c) 2189`
-- **font**        `string` - Watermark text font type and format. Example: `sans bold 12`
-- **color**       `string` - Watermark text RGB decimal base color. Example: `255,200,150`
-- **image**       `string` - Watermark image URL pointing to the remote HTTP server.
-- **type**        `string` - Specify the image format to output. Possible values are: `jpeg`, `png`, `webp` and `auto`. `auto` will use the preferred format requested by the client in the HTTP Accept header. A client can provide multiple comma-separated choices in `Accept` with the best being the one picked.
-- **gravity**     `string` - Define the crop operation gravity. Supported values are: `north`, `south`, `centre`, `west`, `east` and `smart`. Defaults to `centre`.
-- **file**        `string` - Use image from server local file path. In order to use this you must pass the `-mount=<dir>` flag.
-- **url**         `string` - Fetch the image from a remote HTTP server. In order to use this you must pass the `-enable-url-source` flag.
-- **colorspace**  `string` - Use a custom color space for the output image. Allowed values are: `srgb` or `bw` (black&white)
-- **field**       `string` - Custom image form field name if using `multipart/form`. Defaults to: `file`
-- **extend**      `string` - Extend represents the image extend mode used when the edges of an image are extended. Defaults to `mirror`. Allowed values are: `black`, `copy`, `mirror`, `white`, `lastpixel` and `background`. If `background` value is specified, you can define the desired extend RGB color via `background` param, such as `?extend=background&background=250,20,10`. For more info, see [libvips docs](https://libvips.github.io/libvips/API/current/libvips-conversion.html#VIPS-EXTEND-BACKGROUND:CAPS).
-- **background**  `string` - Background RGB decimal base color to use when flattening transparent PNGs. Example: `255,200,150`
-- **sigma**       `float`  - Size of the gaussian mask to use when blurring an image. Example: `15.0`
-- **minampl**     `float`  - Minimum amplitude of the gaussian filter to use when blurring an image. Default: Example: `0.5`
-- **operations**  `json`   - Pipeline of image operation transformations defined as URL safe encoded JSON array. See [pipeline](#get--post-pipeline) endpoints for more details.
-- **sign**        `string` - URL signature (URL-safe Base64-encoded HMAC digest)
-- **interlace**   `bool`   - Use progressive / interlaced format of the image output. Defaults to `false`
-- **aspectratio** `string` - Apply aspect ratio by giving either image's height or width. Exampe: `16:9`
+### 接口（Endpoints）
 
 #### GET /
-Content-Type: `application/json`
+`Content-Type: application/json`
 
-Serves as JSON the current `imaginary`, `bimg` and `libvips` versions.
+返回当前 `imaginary`、`bimg`、`libvips` 版本：
 
-Example response:
 ```json
 {
   "imaginary": "0.1.28",
@@ -618,18 +510,19 @@ Example response:
 }
 ```
 
+> 本仓库构建应返回 `libvips: 8.12.2`、`bimg: 1.1.7`。
+
 #### GET /health
-Content-Type: `application/json`
+`Content-Type: application/json`
 
-Provides some useful statistics about the server stats with the following structure:
+返回服务器统计信息：
 
-- **uptime** `number` - Server process uptime in seconds.
-- **allocatedMemory** `number` - Currently allocated memory in megabytes.
-- **totalAllocatedMemory** `number` - Total allocated memory over the time in megabytes.
-- **goroutines** `number` - Number of running goroutines.
-- **cpus** `number` - Number of used CPU cores.
+- **uptime** `number` - 运行时长（秒）
+- **allocatedMemory** `number` - 当前内存占用（MB）
+- **totalAllocatedMemory** `number` - 累计分配内存（MB）
+- **goroutines** `number` - goroutine 数量
+- **cpus** `number` - 使用的 CPU 核数
 
-Example response:
 ```json
 {
   "uptime": 1293,
@@ -641,14 +534,13 @@ Example response:
 ```
 
 #### GET /form
-Content Type: `text/html`
+`Content-Type: text/html`
 
-Serves an ugly HTML form, just for testing/playground purposes
+调试用 HTML 表单页面。
 
 #### GET | POST /info
-Accepts: `image/*, multipart/form-data`. Content-Type: `application/json`
+接受 `image/*`、`multipart/form-data`，返回 JSON 图片元信息：
 
-Returns the image metadata as JSON:
 ```json
 {
   "width": 550,
@@ -662,577 +554,138 @@ Returns the image metadata as JSON:
 }
 ```
 
-#### GET | POST /crop
-Accepts: `image/*, multipart/form-data`. Content-Type: `image/*`
-
-Crop the image by a given width or height. Image ratio is maintained
-
-##### Allowed params
-
-- width `int`
-- height `int`
-- quality `int` (JPEG-only)
-- compression `int` (PNG-only)
-- type `string`
-- file `string` - Only GET method and if the `-mount` flag is present
-- url `string` - Only GET method and if the `-enable-url-source` flag is present
-- force `bool`
-- rotate `int`
-- embed `bool`
-- norotation `bool`
-- noprofile `bool`
-- flip `bool`
-- flop `bool`
-- stripmeta `bool`
-- extend `string`
-- background `string` - Example: `?background=250,20,10`
-- colorspace `string`
-- sigma `float`
-- minampl `float`
-- gravity `string`
-- field `string` - Only POST and `multipart/form` payloads
-- interlace `bool`
-- aspectratio `string`
-
-#### GET | POST /smartcrop
-Accepts: `image/*, multipart/form-data`. Content-Type: `image/*`
-
-Crop the image by a given width or height using the [libvips](https://github.com/jcupitt/libvips/blob/master/libvips/conversion/smartcrop.c) built-in smart crop algorithm.
-
-##### Allowed params
-
-- width `int`
-- height `int`
-- quality `int` (JPEG-only)
-- compression `int` (PNG-only)
-- type `string`
-- file `string` - Only GET method and if the `-mount` flag is present
-- url `string` - Only GET method and if the `-enable-url-source` flag is present
-- force `bool`
-- rotate `int`
-- embed `bool`
-- norotation `bool`
-- noprofile `bool`
-- flip `bool`
-- flop `bool`
-- stripmeta `bool`
-- extend `string`
-- background `string` - Example: `?background=250,20,10`
-- colorspace `string`
-- sigma `float`
-- minampl `float`
-- gravity `string`
-- field `string` - Only POST and `multipart/form` payloads
-- interlace `bool`
-- aspectratio `string`
-
 #### GET | POST /resize
-Accepts: `image/*, multipart/form-data`. Content-Type: `image/*`
-
-Resize an image by width or height. Image aspect ratio is maintained
-
-##### Allowed params
-
-- width `int` `required`
-- height `int`
-- quality `int` (JPEG-only)
-- compression `int` (PNG-only)
-- type `string`
-- file `string` - Only GET method and if the `-mount` flag is present
-- url `string` - Only GET method and if the `-enable-url-source` flag is present
-- embed `bool`
-- force `bool`
-- rotate `int`
-- nocrop `bool` - Defaults to `true`
-- norotation `bool`
-- noprofile `bool`
-- stripmeta `bool`
-- flip `bool`
-- flop `bool`
-- extend `string`
-- background `string` - Example: `?background=250,20,10`
-- colorspace `string`
-- sigma `float`
-- minampl `float`
-- field `string` - Only POST and `multipart/form` payloads
-- interlace `bool`
-- aspectratio `string`
-- palette `bool`
+按宽或高等比缩放（保持宽高比）。**必填**：`width`。可选：`height`、`nocrop`（默认 `true`）、`palette` 及其余通用参数。
 
 #### GET | POST /enlarge
-Accepts: `image/*, multipart/form-data`. Content-Type: `image/*`
+放大图片，**必填**：`width`、`height`；`nocrop` 默认 `false`。支持其余通用参数。
 
-##### Allowed params
+#### GET | POST /crop
+按给定宽高等比裁剪，`gravity` 控制裁剪位置（`smart` 为智能裁剪）。支持其余通用参数。
 
-- width `int` `required`
-- height `int` `required`
-- quality `int` (JPEG-only)
-- compression `int` (PNG-only)
-- type `string`
-- file `string` - Only GET method and if the `-mount` flag is present
-- url `string` - Only GET method and if the `-enable-url-source` flag is present
-- embed `bool`
-- force `bool`
-- rotate `int`
-- nocrop `bool` - Defaults to `false`
-- norotation `bool`
-- noprofile `bool`
-- stripmeta `bool`
-- flip `bool`
-- flop `bool`
-- extend `string`
-- background `string` - Example: `?background=250,20,10`
-- colorspace `string`
-- sigma `float`
-- minampl `float`
-- field `string` - Only POST and `multipart/form` payloads
-- interlace `bool`
-- palette `bool`
+#### GET | POST /smartcrop
+基于 libvips 内置智能裁剪算法按宽高裁剪。支持其余通用参数。
 
 #### GET | POST /extract
-Accepts: `image/*, multipart/form-data`. Content-Type: `image/*`
-
-##### Allowed params
-
-- top `int` `required`
-- left `int`
-- areawidth `int` `required`
-- areaheight `int`
-- width `int`
-- height `int`
-- quality `int` (JPEG-only)
-- compression `int` (PNG-only)
-- type `string`
-- file `string` - Only GET method and if the `-mount` flag is present
-- url `string` - Only GET method and if the `-enable-url-source` flag is present
-- embed `bool`
-- force `bool`
-- rotate `int`
-- norotation `bool`
-- noprofile `bool`
-- stripmeta `bool`
-- flip `bool`
-- flop `bool`
-- extend `string`
-- background `string` - Example: `?background=250,20,10`
-- colorspace `string`
-- sigma `float`
-- minampl `float`
-- field `string` - Only POST and `multipart/form` payloads
-- interlace `bool`
-- aspectratio `string`
-- palette `bool`
+区域截取，**必填**：`top`、`areawidth`；`left`、`areaheight` 可选。支持其余通用参数。
 
 #### GET | POST /zoom
-Accepts: `image/*, multipart/form-data`. Content-Type: `image/*`
-
-##### Allowed params
-
-- factor `number` `required`
-- width `int`
-- height `int`
-- quality `int` (JPEG-only)
-- compression `int` (PNG-only)
-- type `string`
-- file `string` - Only GET method and if the `-mount` flag is present
-- url `string` - Only GET method and if the `-enable-url-source` flag is present
-- embed `bool`
-- force `bool`
-- rotate `int`
-- nocrop `bool` - Defaults to `true`
-- norotation `bool`
-- noprofile `bool`
-- stripmeta `bool`
-- flip `bool`
-- flop `bool`
-- extend `string`
-- background `string` - Example: `?background=250,20,10`
-- colorspace `string`
-- sigma `float`
-- minampl `float`
-- field `string` - Only POST and `multipart/form` payloads
-- interlace `bool`
-- aspectratio `string`
-- palette `bool`
+按 `factor`（必填）缩放，支持 `nocrop` 等通用参数。
 
 #### GET | POST /thumbnail
-Accepts: `image/*, multipart/form-data`. Content-Type: `image/*`
-
-##### Allowed params
-
-- width `int` `required`
-- height `int` `required`
-- quality `int` (JPEG-only)
-- compression `int` (PNG-only)
-- type `string`
-- file `string` - Only GET method and if the `-mount` flag is present
-- url `string` - Only GET method and if the `-enable-url-source` flag is present
-- embed `bool`
-- force `bool`
-- rotate `int`
-- norotation `bool`
-- noprofile `bool`
-- stripmeta `bool`
-- flip `bool`
-- flop `bool`
-- extend `string`
-- background `string` - Example: `?background=250,20,10`
-- colorspace `string`
-- sigma `float`
-- minampl `float`
-- field `string` - Only POST and `multipart/form` payloads
-- interlace `bool`
-- aspectratio `string`
-- palette `bool`
+生成缩略图，**必填**：`width`、`height`。支持其余通用参数。
 
 #### GET | POST /fit
-Accepts: `image/*, multipart/form-data`. Content-Type: `image/*`
-
-Resize an image to fit within width and height, without cropping. Image aspect ratio is maintained
-The width and height specify a maximum bounding box for the image.
-
-##### Allowed params
-
-- width `int` `required`
-- height `int` `required`
-- quality `int` (JPEG-only)
-- compression `int` (PNG-only)
-- type `string`
-- file `string` - Only GET method and if the `-mount` flag is present
-- url `string` - Only GET method and if the `-enable-url-source` flag is present
-- embed `bool`
-- force `bool`
-- rotate `int`
-- norotation `bool`
-- noprofile `bool`
-- stripmeta `bool`
-- flip `bool`
-- flop `bool`
-- extend `string`
-- background `string` - Example: `?background=250,20,10`
-- colorspace `string`
-- sigma `float`
-- minampl `float`
-- field `string` - Only POST and `multipart/form` payloads
-- interlace `bool`
-- aspectratio `string`
-- palette `bool`
+在 `width`×`height` 的最大边界内等比缩放（不裁剪），**必填**：`width`、`height`。支持其余通用参数。
 
 #### GET | POST /rotate
-Accepts: `image/*, multipart/form-data`. Content-Type: `image/*`
-
+按 `rotate`（`90` 的倍数）旋转。支持其余通用参数。
 
 #### GET | POST /autorotate
-Accepts: `image/*, multipart/form-data`. Content-Type: `image/*`
-
-Automatically rotate the image with no further image transformations based on EXIF orientation metadata.
-
-Returns a new image with the same size and format as the input image.
-
-##### Allowed params
-
-- rotate `int` `required`
-- width `int`
-- height `int`
-- quality `int` (JPEG-only)
-- compression `int` (PNG-only)
-- type `string`
-- file `string` - Only GET method and if the `-mount` flag is present
-- url `string` - Only GET method and if the `-enable-url-source` flag is present
-- embed `bool`
-- force `bool`
-- norotation `bool`
-- noprofile `bool`
-- stripmeta `bool`
-- flip `bool`
-- flop `bool`
-- extend `string`
-- background `string` - Example: `?background=250,20,10`
-- colorspace `string`
-- sigma `float`
-- minampl `float`
-- field `string` - Only POST and `multipart/form` payloads
-- interlace `bool`
-- aspectratio `string`
-- palette `bool`
+依据 EXIF 方向自动旋转。支持其余通用参数。
 
 #### GET | POST /flip
-Accepts: `image/*, multipart/form-data`. Content-Type: `image/*`
-
-##### Allowed params
-
-- width `int`
-- height `int`
-- quality `int` (JPEG-only)
-- compression `int` (PNG-only)
-- type `string`
-- file `string` - Only GET method and if the `-mount` flag is present
-- url `string` - Only GET method and if the `-enable-url-source` flag is present
-- embed `bool`
-- force `bool`
-- norotation `bool`
-- noprofile `bool`
-- stripmeta `bool`
-- flip `bool`
-- flop `bool`
-- extend `string`
-- background `string` - Example: `?background=250,20,10`
-- colorspace `string`
-- sigma `float`
-- minampl `float`
-- field `string` - Only POST and `multipart/form` payloads
-- interlace `bool`
-- aspectratio `string`
-- palette `bool`
+垂直翻转。支持其余通用参数。
 
 #### GET | POST /flop
-Accepts: `image/*, multipart/form-data`. Content-Type: `image/*`
-
-##### Allowed params
-
-- width `int`
-- height `int`
-- quality `int` (JPEG-only)
-- compression `int` (PNG-only)
-- type `string`
-- file `string` - Only GET method and if the `-mount` flag is present
-- url `string` - Only GET method and if the `-enable-url-source` flag is present
-- embed `bool`
-- force `bool`
-- norotation `bool`
-- noprofile `bool`
-- stripmeta `bool`
-- flip `bool`
-- flop `bool`
-- extend `string`
-- background `string` - Example: `?background=250,20,10`
-- colorspace `string`
-- sigma `float`
-- minampl `float`
-- field `string` - Only POST and `multipart/form` payloads
-- interlace `bool`
-- aspectratio `string`
-- palette `bool`
+水平翻转。支持其余通用参数。
 
 #### GET | POST /convert
-Accepts: `image/*, multipart/form-data`. Content-Type: `image/*`
+**必填**：`type`（`jpeg`/`png`/`webp`）。支持 `quality`、`compression` 等其余通用参数。
 
-##### Allowed params
+#### GET | POST /watermark
+文本水印，**必填**：`text`；支持 `margin`、`dpi`、`textwidth`、`opacity`、`noreplicate`、`font`、`color` 等参数。
 
-- type `string` `required`
-- quality `int` (JPEG-only)
-- compression `int` (PNG-only)
-- file `string` - Only GET method and if the `-mount` flag is present
-- url `string` - Only GET method and if the `-enable-url-source` flag is present
-- embed `bool`
-- force `bool`
-- rotate `int`
-- norotation `bool`
-- noprofile `bool`
-- stripmeta `bool`
-- flip `bool`
-- flop `bool`
-- extend `string`
-- background `string` - Example: `?background=250,20,10`
-- colorspace `string`
-- sigma `float`
-- minampl `float`
-- field `string` - Only POST and `multipart/form` payloads
-- interlace `bool`
-- aspectratio `string`
-- palette `bool`
+#### GET | POST /watermarkimage
+图片水印，**必填**：`image`（水印图片 URL）；支持 `top`、`left`、`opacity` 等参数。
+
+#### GET | POST /blur
+高斯模糊，**必填**：`sigma`；可选 `minampl`、`width`、`height` 等参数。
 
 #### GET | POST /pipeline
-Accepts: `image/*, multipart/form-data`. Content-Type: `image/*`
+在单个 HTTP 请求内执行多个相互独立的操作，**当前最多允许 10 个操作**。内部按顺序将上一步结果传给下一步。
 
-This endpoint allow the user to declare a pipeline of multiple independent image transformation operations all in a single HTTP request.
+**必填**：`operations`（URL 安全编码的 JSON 数组）；可选 `file`（需 `-mount`）与 `url`（需 `-enable-url-source`）。
 
-**Note**: a maximum of 10 independent operations are current allowed within the same HTTP request.
+操作 JSON 结构：
 
-Internally, it operates pretty much as a sequential reducer pattern chain, where given an input image and a set of operations, for each independent image operation iteration, the output result image will be passed to the next one, as the accumulated result, until finishing all the operations.
-
-In imperative programming, this would be pretty much analog to the following code:
-```js
-var image
-for operation in operations {
-  image = operation.Run(image, operation.Options)
-}
-```
-
-##### Allowed params
-
-- operations `json` `required` - URL safe encoded JSON with a list of operations. See below for interface details.
-- file `string` - Only GET method and if the `-mount` flag is present
-- url `string` - Only GET method and if the `-enable-url-source` flag is present
-
-##### Operations JSON specification
-
-Self-documented JSON operation schema:
 ```js
 [
   {
-    "operation": string, // Operation name identifier. Required.
-    "ignore_failure": boolean, // Ignore error in case of failure and continue with the next operation. Optional.
-    "params": map[string]mixed, // Object defining operation specific image transformation params, same as supported URL query params per each endpoint.
+    "operation": string, // 操作名称，必填
+    "ignore_failure": boolean, // 失败时是否忽略并继续，可选
+    "params": map[string]mixed // 该操作对应的参数，与各接口的查询参数一致
   }
 ]
 ```
 
-###### Supported operations names
+支持的操作名：`crop`、`smartcrop`、`resize`、`enlarge`、`extract`、`rotate`、`autorotate`、`flip`、`flop`、`thumbnail`、`zoom`、`convert`、`watermark`、`watermarkImage`、`blur`。
 
-- **crop** - Same as [`/crop`](#get--post-crop) endpoint.
-- **smartcrop** - Same as [`/smartcrop`](#get--post-smartcrop) endpoint.
-- **resize** - Same as [`/resize`](#get--post-resize) endpoint.
-- **enlarge** - Same as [`/enlarge`](#get--post-enlarge) endpoint.
-- **extract** - Same as [`/extract`](#get--post-extract) endpoint.
-- **rotate** - Same as [`/rotate`](#get--post-rotate) endpoint.
-- **autorotate** - Same as [`/autorotate`](#get--post-autorotate) endpoint.
-- **flip** - Same as [`/flip`](#get--post-flip) endpoint.
-- **flop** - Same as [`/flop`](#get--post-flop) endpoint.
-- **thumbnail** - Same as [`/thumbnail`](#get--post-thumbnail) endpoint.
-- **zoom** - Same as [`/zoom`](#get--post-zoom) endpoint.
-- **convert** - Same as [`/convert`](#get--post-convert) endpoint.
-- **watermark** - Same as [`/watermark`](#get--post-watermark) endpoint.
-- **watermarkImage** - Same as [`/watermarkimage`](#get--post-watermarkimage) endpoint.
-- **blur** - Same as [`/blur`](#get--post-blur) endpoint.
-
-###### Example
+示例：
 
 ```json
 [
-  {
-    "operation": "crop",
-    "params": {
-      "width": 500,
-      "height": 300
-    }
-  },
-  {
-    "operation": "watermark",
-    "params": {
-      "text": "I need some covfete",
-      "font": "Verdana",
-      "textwidth": 100,
-      "opacity": 0.8
-    }
-  },
-  {
-    "operation": "rotate",
-    "params": {
-      "rotate": 180
-    }
-  },
-  {
-    "operation": "convert",
-    "params": {
-      "type": "webp"
-    }
-  }
+  { "operation": "crop", "params": { "width": 500, "height": 300 } },
+  { "operation": "watermark", "params": { "text": "I need some coffee", "font": "Verdana", "textwidth": 100, "opacity": 0.8 } },
+  { "operation": "rotate", "params": { "rotate": 180 } },
+  { "operation": "convert", "params": { "type": "webp" } }
 ]
 ```
 
-#### GET | POST /watermark
-Accepts: `image/*, multipart/form-data`. Content-Type: `image/*`
+### POST 方式举例
 
-##### Allowed params
+- 直接上传图片二进制（`Content-Type: image/jpeg` 等）：
 
-- text `string` `required`
-- margin `int`
-- dpi `int`
-- textwidth `int`
-- opacity `float`
-- noreplicate `bool`
-- font `string`
-- color `string`
-- quality `int` (JPEG-only)
-- compression `int` (PNG-only)
-- type `string`
-- file `string` - Only GET method and if the `-mount` flag is present
-- url `string` - Only GET method and if the `-enable-url-source` flag is present
-- embed `bool`
-- force `bool`
-- rotate `int`
-- norotation `bool`
-- noprofile `bool`
-- stripmeta `bool`
-- flip `bool`
-- flop `bool`
-- extend `string`
-- background `string` - Example: `?background=250,20,10`
-- colorspace `string`
-- sigma `float`
-- minampl `float`
-- field `string` - Only POST and `multipart/form` payloads
-- interlace `bool`
-- palette `bool`
+```bash
+curl -X POST -H "Content-Type: image/jpeg" \
+  --data-binary @image.jpg \
+  "http://localhost:8088/resize?width=300" -o out.jpg
+```
 
-#### GET | POST /watermarkimage
-Accepts: `image/*, multipart/form-data`. Content-Type: `image/*`
+- 使用 multipart 表单（字段名 `file`）：
 
-##### Allowed params
+```bash
+curl -X POST \
+  -F "file=@image.jpg" \
+  "http://localhost:8088/crop?width=300&height=200" -o out.jpg
+```
 
-- image `string` `required` - URL to watermark image, example: `?image=https://logo-server.com/logo.jpg`
-- top `int` - Top position of the watermark image
-- left `int` - Left position of the watermark image
-- opacity `float` - Opacity value of the watermark image
-- quality `int` (JPEG-only)
-- compression `int` (PNG-only)
-- type `string`
-- file `string` - Only GET method and if the `-mount` flag is present
-- url `string` - Only GET method and if the `-enable-url-source` flag is present
-- embed `bool`
-- force `bool`
-- rotate `int`
-- norotation `bool`
-- noprofile `bool`
-- stripmeta `bool`
-- flip `bool`
-- flop `bool`
-- extend `string`
-- background `string` - Example: `?background=250,20,10`
-- colorspace `string`
-- sigma `float`
-- minampl `float`
-- field `string` - Only POST and `multipart/form` payloads
-- interlace `bool`
-- palette `bool`
+## 客户端
 
-#### GET | POST /blur
-Accepts: `image/*, multipart/form-data`. Content-Type: `image/*`
+- [node.js](https://github.com/h2non/node-imaginary)
 
-##### Allowed params
+如开发了其他语言客户端，欢迎提交 PR。
 
-- sigma `float` `required`
-- minampl `float`
-- width `int`
-- height `int`
-- quality `int` (JPEG-only)
-- compression `int` (PNG-only)
-- type `string`
-- file `string` - Only GET method and if the `-mount` flag is present
-- url `string` - Only GET method and if the `-enable-url-source` flag is present
-- embed `bool`
-- force `bool`
-- norotation `bool`
-- noprofile `bool`
-- stripmeta `bool`
-- flip `bool`
-- flop `bool`
-- extend `string`
-- background `string` - Example: `?background=250,20,10`
-- colorspace `string`
-- field `string` - Only POST and `multipart/form` payloads
-- interlace `bool`
-- aspectratio `string`
-- palette `bool`
+## 性能与基准
 
-## Logging
+libvips 可能是最快的开源图片处理方案，性能对比可参考：
 
-Imaginary uses an [apache compatible log format](/log.go).
+- [libvips speed and memory usage](https://github.com/libvips/libvips/wiki/Benchmarks)
+- [bimg](https://github.com/h2non/bimg#Performance)
 
-### Fluentd log ingestion
+基准测试脚本见 [`benchmark.sh`](./benchmark.sh)。历史基准环境：Go 1.4.2、libvips-7.42.3、OSX i7 2.7GHz。
 
-You can ingest Imaginary logs with fluentd using the following fluentd config :
+```
+Requests  [total]       200
+Duration  [total, attack, wait]   10.030639787s, 9.949499515s, 81.140272ms
+Latencies [mean, 50, 95, 99, max]   83.124471ms, 82.899435ms, 88.948008ms, 95.547765ms, 104.384977ms
+Bytes In  [total, mean]     23443800, 117219.00
+Bytes Out [total, mean]     175517000, 877585.00
+Success   [ratio]       100.00%
+Status Codes  [code:count]      200:200
+```
+
+结论：在多核机器上 `imaginary` 可稳定处理约 20 req/s（对 5MB JPEG 裁剪，每请求耗时 < 100ms）。
+
+高并发（> 20 req/s）下最昂贵的操作是图片放大。持续压测时该操作耗时会逐步上升，务必控制并发放大数量，避免性能瓶颈。
+
+## 日志
+
+`imaginary` 使用 Apache 兼容日志格式（见 [`log.go`](./log.go)），日志级别可通过 `-log-level` 或环境变量 `GOLANG_LOG` 设置（`info`、`warning`、`error`）。
+
+### Fluentd 日志采集
+
+可使用以下 fluentd 配置采集日志：
 
 ```
 # use your own tag name (*.imaginary for this example)
@@ -1277,91 +730,11 @@ You can ingest Imaginary logs with fluentd using the following fluentd config :
 </match>
 ```
 
-In the end, access records are tagged with `*.imaginary.access`, and warning /
-error records are tagged with `*.imaginary.error`.
+最终访问日志标签为 `*.imaginary.access`，警告/错误日志标签为 `*.imaginary.error`。
 
-## Support
-
-### Backers
-
-Support us with a monthly donation and help us continue our activities. [[Become a backer](https://opencollective.com/imaginary#backer)]
-
-<a href="https://opencollective.com/imaginary/backer/0/website" target="_blank"><img src="https://opencollective.com/imaginary/backer/0/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/backer/1/website" target="_blank"><img src="https://opencollective.com/imaginary/backer/1/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/backer/2/website" target="_blank"><img src="https://opencollective.com/imaginary/backer/2/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/backer/3/website" target="_blank"><img src="https://opencollective.com/imaginary/backer/3/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/backer/4/website" target="_blank"><img src="https://opencollective.com/imaginary/backer/4/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/backer/5/website" target="_blank"><img src="https://opencollective.com/imaginary/backer/5/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/backer/6/website" target="_blank"><img src="https://opencollective.com/imaginary/backer/6/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/backer/7/website" target="_blank"><img src="https://opencollective.com/imaginary/backer/7/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/backer/8/website" target="_blank"><img src="https://opencollective.com/imaginary/backer/8/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/backer/9/website" target="_blank"><img src="https://opencollective.com/imaginary/backer/9/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/backer/10/website" target="_blank"><img src="https://opencollective.com/imaginary/backer/10/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/backer/11/website" target="_blank"><img src="https://opencollective.com/imaginary/backer/11/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/backer/12/website" target="_blank"><img src="https://opencollective.com/imaginary/backer/12/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/backer/13/website" target="_blank"><img src="https://opencollective.com/imaginary/backer/13/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/backer/14/website" target="_blank"><img src="https://opencollective.com/imaginary/backer/14/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/backer/15/website" target="_blank"><img src="https://opencollective.com/imaginary/backer/15/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/backer/16/website" target="_blank"><img src="https://opencollective.com/imaginary/backer/16/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/backer/17/website" target="_blank"><img src="https://opencollective.com/imaginary/backer/17/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/backer/18/website" target="_blank"><img src="https://opencollective.com/imaginary/backer/18/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/backer/19/website" target="_blank"><img src="https://opencollective.com/imaginary/backer/19/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/backer/20/website" target="_blank"><img src="https://opencollective.com/imaginary/backer/20/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/backer/21/website" target="_blank"><img src="https://opencollective.com/imaginary/backer/21/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/backer/22/website" target="_blank"><img src="https://opencollective.com/imaginary/backer/22/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/backer/23/website" target="_blank"><img src="https://opencollective.com/imaginary/backer/23/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/backer/24/website" target="_blank"><img src="https://opencollective.com/imaginary/backer/24/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/backer/25/website" target="_blank"><img src="https://opencollective.com/imaginary/backer/25/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/backer/26/website" target="_blank"><img src="https://opencollective.com/imaginary/backer/26/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/backer/27/website" target="_blank"><img src="https://opencollective.com/imaginary/backer/27/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/backer/28/website" target="_blank"><img src="https://opencollective.com/imaginary/backer/28/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/backer/29/website" target="_blank"><img src="https://opencollective.com/imaginary/backer/29/avatar.svg"></a>
-
-### Support this project
-
-[![OpenCollective](https://opencollective.com/imaginary/backers/badge.svg)](#backers)
-
-### Sponsors
-
-Become a sponsor and get your logo on our README on Github with a link to your site. [[Become a sponsor](https://opencollective.com/imaginary#sponsor)]
-
-<a href="https://opencollective.com/imaginary/sponsor/0/website" target="_blank"><img src="https://opencollective.com/imaginary/sponsor/0/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/sponsor/1/website" target="_blank"><img src="https://opencollective.com/imaginary/sponsor/1/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/sponsor/2/website" target="_blank"><img src="https://opencollective.com/imaginary/sponsor/2/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/sponsor/3/website" target="_blank"><img src="https://opencollective.com/imaginary/sponsor/3/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/sponsor/4/website" target="_blank"><img src="https://opencollective.com/imaginary/sponsor/4/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/sponsor/5/website" target="_blank"><img src="https://opencollective.com/imaginary/sponsor/5/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/sponsor/6/website" target="_blank"><img src="https://opencollective.com/imaginary/sponsor/6/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/sponsor/7/website" target="_blank"><img src="https://opencollective.com/imaginary/sponsor/7/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/sponsor/8/website" target="_blank"><img src="https://opencollective.com/imaginary/sponsor/8/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/sponsor/9/website" target="_blank"><img src="https://opencollective.com/imaginary/sponsor/9/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/sponsor/10/website" target="_blank"><img src="https://opencollective.com/imaginary/sponsor/10/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/sponsor/11/website" target="_blank"><img src="https://opencollective.com/imaginary/sponsor/11/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/sponsor/12/website" target="_blank"><img src="https://opencollective.com/imaginary/sponsor/12/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/sponsor/13/website" target="_blank"><img src="https://opencollective.com/imaginary/sponsor/13/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/sponsor/14/website" target="_blank"><img src="https://opencollective.com/imaginary/sponsor/14/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/sponsor/15/website" target="_blank"><img src="https://opencollective.com/imaginary/sponsor/15/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/sponsor/16/website" target="_blank"><img src="https://opencollective.com/imaginary/sponsor/16/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/sponsor/17/website" target="_blank"><img src="https://opencollective.com/imaginary/sponsor/17/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/sponsor/18/website" target="_blank"><img src="https://opencollective.com/imaginary/sponsor/18/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/sponsor/19/website" target="_blank"><img src="https://opencollective.com/imaginary/sponsor/19/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/sponsor/20/website" target="_blank"><img src="https://opencollective.com/imaginary/sponsor/20/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/sponsor/21/website" target="_blank"><img src="https://opencollective.com/imaginary/sponsor/21/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/sponsor/22/website" target="_blank"><img src="https://opencollective.com/imaginary/sponsor/22/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/sponsor/23/website" target="_blank"><img src="https://opencollective.com/imaginary/sponsor/23/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/sponsor/24/website" target="_blank"><img src="https://opencollective.com/imaginary/sponsor/24/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/sponsor/25/website" target="_blank"><img src="https://opencollective.com/imaginary/sponsor/25/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/sponsor/26/website" target="_blank"><img src="https://opencollective.com/imaginary/sponsor/26/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/sponsor/27/website" target="_blank"><img src="https://opencollective.com/imaginary/sponsor/27/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/sponsor/28/website" target="_blank"><img src="https://opencollective.com/imaginary/sponsor/28/avatar.svg"></a>
-<a href="https://opencollective.com/imaginary/sponsor/29/website" target="_blank"><img src="https://opencollective.com/imaginary/sponsor/29/avatar.svg"></a>
-
-## Authors
-
-- [Tomás Aparicio](https://github.com/h2non) - Original author and maintainer.
-
-## License
+## 许可证
 
 MIT - Tomas Aparicio
 
-[![views](https://sourcegraph.com/api/repos/github.com/h2non/imaginary/.counters/views.svg)](https://sourcegraph.com/github.com/h2non/imaginary)
+原始项目：[h2non/imaginary](https://github.com/h2non/imaginary)
+本仓库为基于该项目的定制分叉，请遵循原项目的 MIT 许可证使用。
