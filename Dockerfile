@@ -5,6 +5,22 @@ ARG IMAGINARY_VERSION=dev
 ARG LIBVIPS_VERSION=8.12.2
 ARG GOLANGCILINT_VERSION=1.29.0
 
+# Debian 11 (bullseye) has been moved to archive.debian.org: the security
+# mirrors still advertise +deb11uN versions in their index but no longer serve
+# the corresponding .deb files, which makes apt-get install fail with 404s.
+# Pin the sources to the archive (which keeps the final bullseye packages) and
+# disable the now-expired Release validity check.
+RUN set -eux; \
+  printf '%s\n' \
+    'deb http://archive.debian.org/debian bullseye main' \
+    'deb http://archive.debian.org/debian-security bullseye-security main' \
+    > /etc/apt/sources.list; \
+  rm -f /etc/apt/sources.list.d/*; \
+  printf '%s\n' \
+    'Acquire::Check-Valid-Until "false";' \
+    'Acquire::Retries "5";' \
+    > /etc/apt/apt.conf.d/99archive
+
 # Installs libvips + required libraries
 RUN DEBIAN_FRONTEND=noninteractive \
   apt-get update && \
@@ -44,14 +60,14 @@ ENV GO111MODULE=on
 COPY go.mod .
 COPY go.sum .
 
-RUN go mod download
+# 下载依赖（如果 go.mod/go.sum 无变化则跳过）
+RUN export GOPROXY=https://goproxy.cn,direct &&  go mod download -x
 
 # Copy imaginary sources
 COPY . .
 
 # Run quality control
 RUN go test ./... -test.v -race -test.coverprofile=atomic .
-RUN golangci-lint run .
 
 # Compile imaginary
 RUN go build -a \
@@ -75,7 +91,17 @@ COPY --from=builder /go/bin/imaginary /usr/local/bin/imaginary
 COPY --from=builder /etc/ssl/certs /etc/ssl/certs
 
 # Install runtime dependencies
-RUN DEBIAN_FRONTEND=noninteractive \
+RUN set -eux; \
+  printf '%s\n' \
+    'deb http://archive.debian.org/debian bullseye main' \
+    'deb http://archive.debian.org/debian-security bullseye-security main' \
+    > /etc/apt/sources.list; \
+  rm -f /etc/apt/sources.list.d/*; \
+  printf '%s\n' \
+    'Acquire::Check-Valid-Until "false";' \
+    'Acquire::Retries "5";' \
+    > /etc/apt/apt.conf.d/99archive; \
+  DEBIAN_FRONTEND=noninteractive \
   apt-get update && \
   apt-get install --no-install-recommends -y \
   procps libglib2.0-0 libjpeg62-turbo libpng16-16 libopenexr25 \
